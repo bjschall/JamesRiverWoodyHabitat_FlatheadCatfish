@@ -365,9 +365,9 @@ aged_summary <- final %>%
          Year = as.factor(Year)); aged_summary %>% print(n=60)
 
 # simulate priors
-priors <- tibble(a = rnorm(100, 4, 2),
-                 b = rnorm(100, -0.2, 0.2),
-                 sigma = rexp(100, 1),
+priors <- tibble(a = rnorm(100, 3, 3),
+                 b = rnorm(100, -0.2, 1),
+                 sigma = rexp(100, 0.5),
                  sim = 1:100)
 
 # data (only the x values, since we're simulating y and mu and pretending we don't have them yet)
@@ -392,10 +392,11 @@ get_prior(logcount ~ Age*Year,
 # Unweighted regression of log(catch) ~ Age*Year
 YCSmod <- brm(logcount ~ Age*Year,
               data = aged_summary ,
+              file_refit="on_change",
               family = gaussian(),
-              prior = c(prior(normal(3, 2), class = "Intercept"),
-                        prior(normal(-0.2, 0.2), class = "b"),
-                        prior(exponential(1), class = "sigma")),
+              prior = c(prior(normal(3, 3), class = "Intercept"),
+                        prior(normal(-0.2, 1), class = "b"),
+                        prior(exponential(0.5), class = "sigma")),
               file = "YCSmod.rds",
               iter=2000, chains=4,cores = 4)
 
@@ -417,9 +418,9 @@ ccbays_weight <- right_join(aged_summary, post_res %>% select(.epred, Age, Year)
 YCSmod_weight <- brm(logcount | weights(weight) ~ Age*Year, 
                      data = ccbays_weight,
                      family = gaussian(),
-                     prior = c(prior(normal(3, 2), class = "Intercept"),
-                               prior(normal(-0.2, 0.2), class = "b"),
-                               prior(exponential(1), class = "sigma")),
+                     prior = c(prior(normal(3, 3), class = "Intercept"),
+                               prior(normal(-0.2, 1), class = "b"),
+                               prior(exponential(0.5), class = "sigma")),
                      file = "YCSmod_weight.rds",
                      iter=2000, chains=4,cores = 4)
 
@@ -478,9 +479,9 @@ post_res_weight2 %>%
 YCSmod_sens <- brm(logcount ~ Age*Year,
                    data = aged_summary ,
                    family = gaussian(),
-                   prior = c(prior(normal(3, 4), class = "Intercept"),
-                             prior(normal(-0.2, 0.4), class = "b"),
-                             prior(exponential(0.5), class = "sigma")),
+                   prior = c(prior(normal(3, 6), class = "Intercept"),
+                             prior(normal(-0.2, 2), class = "b"),
+                             prior(exponential(0.25), class = "sigma")),
                    file = "YCSmod_sens.rds",
                    iter=2000, chains=4,cores = 4)
 
@@ -498,12 +499,12 @@ ccbays_weight_sens <- right_join(aged_summary, post_res_sens %>% select(.epred, 
 YCSmod_weight_sens <- brm(logcount | weights(weight) ~ Age*Year, 
                           data = ccbays_weight_sens,
                           family = gaussian(),
-                          prior = c(prior(normal(3, 2), class = "Intercept"),
-                                    prior(normal(-0.2, 0.2), class = "b"),
-                                    prior(exponential(1), class = "sigma")),
+                          file_refit = "on_change",
+                          prior = c(prior(normal(3, 6), class = "Intercept"),
+                                    prior(normal(-0.2, 2), class = "b"),
+                                    prior(exponential(0.25), class = "sigma")),
                           file = "YCSmod_weight_sens.rds",
                           iter=2000, chains=4,cores = 4)
-
 
 #summarize posterior expectations of log(catch) values across ages
 post_res_weight_sens <- tibble(expand.grid(Age = seq(3,15,1), Year=as.factor(c(2018, 2022, 2023, 2024)))) %>%
@@ -528,19 +529,21 @@ post_res_weight2 %>%
   mutate(Diff_2_sens = (res - res_sens),
          PercDiff_2_sens = (res - res_sens)/res*100) %>% 
   ungroup() %>% 
-  summarize(max(Diff_2_sens))
+  summarize(max(abs(Diff_2_sens)))
 
 ##############################################################################################################
 ####################################     von Bertalanffy Growth Curve     ####################################
 ##############################################################################################################
-
-
-#Give all blank sex cells a value of "U" for "Unknown"
+#Consensus age df
 Age_L<-final %>% 
-  select(Length, ALKAge, Year)%>%
-  rename(Age=ALKAge) %>% 
+  select(Length, ConsensusAge, Year)%>%
+  rename(Age=ConsensusAge) %>% 
   mutate(Year = as.factor(Year))
-
+  
+Age_L %>% group_by(Year) %>% 
+  filter(Age==3) %>% 
+  summarize(mTL = mean(Length), seTL=sd(Length)/sqrt(length(Length)))
+  
 Age_L %>% ggplot(aes(x=Age,y=Length))+
   geom_point(aes(color=Year), alpha=0.3)+
   theme_classic()
@@ -553,9 +556,9 @@ form_1 <- bf(Length ~ Linf *(1- exp(-K*(Age-t0))), #Von B Equation
              nl = TRUE)
 
 ############prior Simulations############
-priors = tibble(Linf = abs(rnorm(100, 1276, 50)),
-                K = abs(rnorm(100,0.065 ,0.1)),
-                t0 = rnorm(100, -0.469, 0.5),
+priors = tibble(Linf = abs(rnorm(100, 1276, 100)),
+                K = abs(rnorm(100,0.065 ,0.2)),
+                t0 = rnorm(100, -0.469, 1),
                 iter = 1:100)
 
 prior_sims = priors %>% 
@@ -573,20 +576,21 @@ get_prior(form_1, data = Age_L, family = gaussian())
 
 FHCVonYearModel <- brm(form_1 ,
                        data = Age_L,
-                       prior = c(prior(normal(1276, 50), nlpar = "Linf"),
-                                 prior(normal(0, 100), nlpar = "Linf",coef="Year2022"),
-                                 prior(normal(0, 100), nlpar = "Linf",coef="Year2023"),
-                                 prior(normal(0, 100), nlpar = "Linf",coef="Year2024"),
-                                 prior(normal(0.065, 0.1), nlpar = "K",lb=0),
-                                 prior(normal(0, 0.2), nlpar = "K",coef="Year2022"),
-                                 prior(normal(0, 0.2), nlpar = "K",coef="Year2023"),
-                                 prior(normal(0, 0.2), nlpar = "K",coef="Year2024"),
-                                 prior(normal(-0.469, 0.5), nlpar = "t0"),
-                                 prior(normal(0, 1), nlpar = "t0",coef="Year2022"),
-                                 prior(normal(0, 1), nlpar = "t0",coef="Year2023"),
-                                 prior(normal(0, 1), nlpar = "t0",coef="Year2024"),
-                                 prior(exponential(0.1), class="sigma")),
-                       file = "FHCVonBYearModel.rds",
+                       prior = c(prior(normal(1276, 100), nlpar = "Linf"),
+                                 prior(normal(0, 200), nlpar = "Linf",coef="Year2022"),
+                                 prior(normal(0, 200), nlpar = "Linf",coef="Year2023"),
+                                 prior(normal(0, 200), nlpar = "Linf",coef="Year2024"),
+                                 prior(normal(0.065, 0.2), nlpar = "K",lb=0),
+                                 prior(normal(0, 0.4), nlpar = "K",coef="Year2022"),
+                                 prior(normal(0, 0.4), nlpar = "K",coef="Year2023"),
+                                 prior(normal(0, 0.4), nlpar = "K",coef="Year2024"),
+                                 prior(normal(-0.469, 1), nlpar = "t0"),
+                                 prior(normal(0, 2), nlpar = "t0",coef="Year2022"),
+                                 prior(normal(0, 2), nlpar = "t0",coef="Year2023"),
+                                 prior(normal(0, 2), nlpar = "t0",coef="Year2024"),
+                                 prior(exponential(0.05), class="sigma")),
+                       file = "FHCVonBYearModel_consensusage.rds",
+                       file_refit = "on_change",
                        family = gaussian(),
                        iter=2000, chains = 4, cores=8)
 
@@ -596,7 +600,8 @@ pp_check(FHCVonYearModel,type="boxplot")
 
 ################# Posterior Sampling ###############################
 #length at age predictions from von B
-vonB_preds <- Age_L %>% select(-Length) %>% 
+vonB_preds <- Age_L %>% filter(!is.na(Age)) %>% 
+  select(-Length) %>% 
   group_by(Year) %>% 
   complete(Age=min(Age):max(Age)) %>% 
   ungroup() %>% 
@@ -610,13 +615,12 @@ vonB_preds %>%
   summarize(TL=mean(.epred),
             SD=sd(.epred))
 
-
 ################# Plotting Posterior ################################
 vonB_preds %>% 
   group_by(Age, Year) %>% 
   mean_qi(.epred) %>% 
   ggplot(aes(x = Age, y = .epred)) + 
-  geom_point(data=Age_L, aes(y=Length, x=Age, fill=Year), alpha=0.3, pch=21, size=2.5)+
+  geom_point(data=Age_L %>% filter(!is.na(Age)), aes(y=Length, x=Age, fill=Year), alpha=0.3, pch=21, size=2.5)+
   ylab("Total length (mm)")+
   xlab("Age (years)")+
   scale_fill_manual(values = c("#26045A", "#225ea8", "#41b6c4", "#8EBD9E")) +
@@ -639,7 +643,6 @@ vonB_preds %>%
         axis.text = element_text(size = 12))
 
 #ggsave("Figure7.VonB.jpeg", height=6, width=8, units="in", dpi=800)
-
 
 ################# probability statements that mean TL at age 5 is greater in  sample combinations ################# 
 vonB_preds %>% 
@@ -706,7 +709,7 @@ growth_coef %>%
   geom_violin(aes(x=Year, y = coef, fill = Flood))+
   theme_classic()+
   scale_fill_manual(values = c("#A98BCF", "#8EBD9E"), breaks=c("Pre", "Post"), name = NULL)+
-  scale_y_continuous(limits = c(70,221), breaks = seq(80,220, 20))+
+  scale_y_continuous(limits = c(67,228), breaks = seq(60,220, 20))+
   ylab(expression(paste("Growth rate, ", italic(omega), " (mm/year)")))+
   theme(panel.grid = element_blank(),
         plot.title = element_blank(),
@@ -722,25 +725,27 @@ growth_coef %>%
 ### Sensitivity Analysis
 FHCVonBYearModel_sens <- brm(form_1 ,
                              data = Age_L,
-                             prior = c(prior(normal(1276, 100), nlpar = "Linf"),
-                                       prior(normal(0, 200), nlpar = "Linf",coef="Year2022"),
-                                       prior(normal(0, 200), nlpar = "Linf",coef="Year2023"),
-                                       prior(normal(0, 200), nlpar = "Linf",coef="Year2024"),
-                                       prior(normal(0.065, 0.2), nlpar = "K",lb=0),
-                                       prior(normal(0, 0.4), nlpar = "K",coef="Year2022"),
-                                       prior(normal(0, 0.4), nlpar = "K",coef="Year2023"),
-                                       prior(normal(0, 0.4), nlpar = "K",coef="Year2024"),
-                                       prior(normal(-0.469, 1), nlpar = "t0"),
-                                       prior(normal(0, 2), nlpar = "t0",coef="Year2022"),
-                                       prior(normal(0, 2), nlpar = "t0",coef="Year2023"),
-                                       prior(normal(0, 2), nlpar = "t0",coef="Year2024"),
-                                       prior(exponential(0.05), class="sigma")),                       
+                             prior = c(prior(normal(1276, 200), nlpar = "Linf"),
+                                       prior(normal(0, 400), nlpar = "Linf",coef="Year2022"),
+                                       prior(normal(0, 400), nlpar = "Linf",coef="Year2023"),
+                                       prior(normal(0, 400), nlpar = "Linf",coef="Year2024"),
+                                       prior(normal(0.065, 0.4), nlpar = "K",lb=0),
+                                       prior(normal(0, 0.8), nlpar = "K",coef="Year2022"),
+                                       prior(normal(0, 0.8), nlpar = "K",coef="Year2023"),
+                                       prior(normal(0, 0.8), nlpar = "K",coef="Year2024"),
+                                       prior(normal(-0.469, 2), nlpar = "t0"),
+                                       prior(normal(0, 4), nlpar = "t0",coef="Year2022"),
+                                       prior(normal(0, 4), nlpar = "t0",coef="Year2023"),
+                                       prior(normal(0, 4), nlpar = "t0",coef="Year2024"),
+                                       prior(exponential(0.025), class="sigma")),                       
                              file = "FHCVonBYearModel_sens.rds",
+                             file_refit = "on_change",
                              family = gaussian(),
                              iter=2000, chains = 4, cores=4)
 
 ##sensitivity comparison
-vonB_preds_sens <- Age_L %>% select(-Length) %>% 
+vonB_preds_sens <- Age_L %>% filter(!is.na(Age)) %>% 
+  select(-Length) %>% 
   group_by(Year) %>% 
   complete(Age=min(Age):max(Age)) %>% 
   ungroup() %>% 
@@ -754,7 +759,6 @@ vBsens<-vonB_preds_sens %>%
   summarize(TL_sens=mean(.epred),
             SD_sens=sd(.epred)) %>% 
   filter(Age==5)
-  
 
 vonB_preds %>%
   filter(Age==5) %>% 
